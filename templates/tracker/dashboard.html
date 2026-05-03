@@ -1,0 +1,170 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Singapore weather sentiment</title>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
+  <style>
+    :root {
+      --bg: #0f1419;
+      --card: #1a2332;
+      --text: #e7ecf3;
+      --muted: #8b9bb4;
+      --accent: #38bdf8;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.5;
+    }
+    header {
+      padding: 1.25rem 1.5rem;
+      border-bottom: 1px solid #243044;
+    }
+    h1 { font-size: 1.35rem; margin: 0 0 0.35rem; font-weight: 650; }
+    .sub { color: var(--muted); font-size: 0.9rem; }
+    main { padding: 1.25rem 1.5rem 2rem; max-width: 1100px; margin: 0 auto; }
+    .meta {
+      display: grid;
+      gap: 0.35rem;
+      margin-bottom: 1.25rem;
+      font-size: 0.9rem;
+      color: var(--muted);
+    }
+    .charts {
+      display: grid;
+      gap: 1.25rem;
+    }
+    @media (min-width: 900px) {
+      .charts { grid-template-columns: 1fr 1fr; }
+    }
+    .card {
+      background: var(--card);
+      border-radius: 12px;
+      padding: 1rem 1rem 0.25rem;
+      border: 1px solid #243044;
+    }
+    .card h2 {
+      font-size: 1rem;
+      margin: 0 0 0.5rem;
+      color: var(--accent);
+      font-weight: 600;
+    }
+    .card p.note { font-size: 0.8rem; color: var(--muted); margin: 0 0 0.75rem; }
+    canvas { max-height: 280px; }
+    .runs {
+      margin-top: 1.75rem;
+      background: var(--card);
+      border-radius: 12px;
+      border: 1px solid #243044;
+      overflow: hidden;
+    }
+    .runs h2 { font-size: 1rem; margin: 0; padding: 0.85rem 1rem; border-bottom: 1px solid #243044; }
+    table { width: 100%; border-collapse: collapse; font-size: 0.85rem; }
+    th, td { text-align: left; padding: 0.5rem 1rem; border-bottom: 1px solid #243044; vertical-align: top; }
+    th { color: var(--muted); font-weight: 500; }
+    .ok { color: #4ade80; }
+    .fail { color: #fb7185; }
+    .msg { color: var(--muted); word-break: break-word; max-width: 42rem; }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>Singapore weather sentiment (X)</h1>
+    <p class="sub">Scores 0–9 per post (0 very negative, 4 neutral, 9 very positive). Bars count posts in each integer score.</p>
+  </header>
+  <main>
+    <div class="meta">
+      <div><strong>Timezone:</strong> {{ tz_name }} (windows for charts use this clock)</div>
+      <div><strong>Page generated:</strong> {{ now_local_display }}</div>
+      <div><strong>Last successful ingest finished:</strong> {% if last_ingest_ok_at %}{{ last_ingest_ok_at }}{% else %}— (run <code>ingest_weather_posts</code>){% endif %}</div>
+    </div>
+
+    <div class="charts">
+      <div class="card">
+        <h2>{{ hour_label }}</h2>
+        <p class="note">Each bar is the count of posts with that sentiment score. Total scored posts in window: <strong>{{ hour_total }}</strong>.</p>
+        <canvas id="chartHour" aria-label="Hour sentiment chart"></canvas>
+      </div>
+      <div class="card">
+        <h2>{{ day_label }}</h2>
+        <p class="note">Same bucketing as the hour chart (integers 0–9). Total scored posts in window: <strong>{{ day_total }}</strong>.</p>
+        <canvas id="chartDay" aria-label="Day sentiment chart"></canvas>
+      </div>
+    </div>
+
+    <section class="runs">
+      <h2>Recent ingestion runs</h2>
+      <table>
+        <thead>
+          <tr>
+            <th>Started</th>
+            <th>Status</th>
+            <th>Fetched / new / scored</th>
+            <th>Message (safe)</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for r in recent_runs %}
+          <tr>
+            <td>{{ r.started_at|date:"Y-m-d H:i:s" }}</td>
+            <td class="{% if r.success %}ok{% else %}fail{% endif %}">{% if r.success %}OK{% else %}Error{% endif %}</td>
+            <td>{{ r.posts_fetched }} / {{ r.posts_new }} / {{ r.posts_scored }}</td>
+            <td class="msg">{% if r.message %}{{ r.message|truncatechars:280 }}{% else %}—{% endif %}</td>
+          </tr>
+          {% empty %}
+          <tr><td colspan="4">No runs yet.</td></tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </section>
+  </main>
+
+  {{ hour_counts|json_script:"hour-counts-json" }}
+  {{ day_counts|json_script:"day-counts-json" }}
+
+  <script>
+    const labels = ["0","1","2","3","4","5","6","7","8","9"];
+    const hourData = JSON.parse(document.getElementById("hour-counts-json").textContent);
+    const dayData = JSON.parse(document.getElementById("day-counts-json").textContent);
+
+    function makeBarChart(canvasId, values, title) {
+      const ctx = document.getElementById(canvasId);
+      new Chart(ctx, {
+        type: "bar",
+        data: {
+          labels,
+          datasets: [{
+            label: "Posts",
+            data: values,
+            backgroundColor: "rgba(56, 189, 248, 0.55)",
+            borderColor: "rgba(56, 189, 248, 1)",
+            borderWidth: 1
+          }]
+        },
+        options: {
+          responsive: true,
+          plugins: {
+            legend: { display: false },
+            title: { display: !!title, text: title || "", color: "#8b9bb4", font: { size: 11 } }
+          },
+          scales: {
+            x: { ticks: { color: "#8b9bb4" }, grid: { color: "#243044" } },
+            y: {
+              beginAtZero: true,
+              ticks: { stepSize: 1, color: "#8b9bb4" },
+              grid: { color: "#243044" }
+            }
+          }
+        }
+      });
+    }
+    makeBarChart("chartHour", hourData);
+    makeBarChart("chartDay", dayData);
+  </script>
+</body>
+</html>
