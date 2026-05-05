@@ -18,15 +18,4 @@ lib/
 lib64/
 parts/
 
-# Environments
 .env
-.envrc
-.venv
-env/
-venv/
-ENV/
-env.bak/
-venv.bak/
-
-# Local database
-db.sqlite3
